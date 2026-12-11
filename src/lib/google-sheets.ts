@@ -1027,6 +1027,254 @@ export class GoogleSheetsService {
     
     return newRowsToInsert.length;
   }
+
+  // =========================================================================
+  // MÓDULO DE GRUPOS INTERCAMPUS Y TRANSFERENCIAS
+  // =========================================================================
+
+  private readonly TRANSFERENCIAS_HEADERS = [
+    'ID Transferencia',
+    'Fecha',
+    'ID Lead',
+    'Prospecto',
+    'Periodo',
+    'Año',
+    'Campus Origen',
+    'Campus Destino',
+    'Carrera Origen',
+    'Carrera Destino',
+    'Modalidad Origen',
+    'Modalidad Destino',
+    'Turno Origen',
+    'Turno Destino',
+    'Asesor Origen',
+    'Asesor Origen Nombre',
+    'Asesor Destino',
+    'Asesor Destino Nombre',
+    'Motivo',
+    'Leído'
+  ];
+
+  async ensureTransferenciasSheet() {
+    await this.init();
+    let sheet = this.doc.sheetsByTitle['Transferencias'];
+    if (!sheet) {
+      sheet = await this.doc.addSheet({
+        title: 'Transferencias',
+        headerValues: this.TRANSFERENCIAS_HEADERS,
+      });
+      this.lastInitTime = 0; // Refrescar metadata en próximas llamadas
+    } else {
+      await sheet.loadHeaderRow();
+    }
+    return sheet;
+  }
+
+  async getTransferencias() {
+    await this.init();
+    const sheet = this.doc.sheetsByTitle['Transferencias'];
+    if (!sheet) return [];
+
+    const [rows, asesorMap] = await Promise.all([
+      this.getCachedRows('Transferencias'),
+      this.getAsesoresMap()
+    ]);
+
+    const safeGet = (row: any, key: string) => {
+      try {
+        return row.get(key);
+      } catch {
+        return undefined;
+      }
+    };
+
+    return rows
+      .filter(r => safeGet(r, 'ID Transferencia') || safeGet(r, 'ID Lead'))
+      .map(row => {
+        const asesorOrigen = String(safeGet(row, 'Asesor Origen') || '').trim();
+        const asesorDestino = String(safeGet(row, 'Asesor Destino') || '').trim();
+        return {
+          idTransferencia: String(safeGet(row, 'ID Transferencia') || ''),
+          fecha: String(safeGet(row, 'Fecha') || ''),
+          idLead: String(safeGet(row, 'ID Lead') || ''),
+          prospecto: String(safeGet(row, 'Prospecto') || ''),
+          periodo: String(safeGet(row, 'Periodo') || ''),
+          año: String(safeGet(row, 'Año') || ''),
+          campusOrigen: String(safeGet(row, 'Campus Origen') || ''),
+          campusDestino: String(safeGet(row, 'Campus Destino') || ''),
+          carreraOrigen: String(safeGet(row, 'Carrera Origen') || ''),
+          carreraDestino: String(safeGet(row, 'Carrera Destino') || ''),
+          modalidadOrigen: String(safeGet(row, 'Modalidad Origen') || ''),
+          modalidadDestino: String(safeGet(row, 'Modalidad Destino') || ''),
+          turnoOrigen: String(safeGet(row, 'Turno Origen') || ''),
+          turnoDestino: String(safeGet(row, 'Turno Destino') || ''),
+          asesorOrigen,
+          asesorOrigenNombre: String(safeGet(row, 'Asesor Origen Nombre') || '') || asesorMap[asesorOrigen.toLowerCase()] || asesorOrigen || 'Sin asignar',
+          asesorDestino,
+          asesorDestinoNombre: String(safeGet(row, 'Asesor Destino Nombre') || '') || (asesorDestino ? (asesorMap[asesorDestino.toLowerCase()] || asesorDestino) : 'Todo el campus'),
+          motivo: String(safeGet(row, 'Motivo') || ''),
+          leido: String(safeGet(row, 'Leído') || 'No').trim().toLowerCase() === 'sí' || String(safeGet(row, 'Leído') || 'No').trim().toLowerCase() === 'si',
+        };
+      })
+      .reverse();
+  }
+
+  async transferirLead(params: {
+    idLead: string;
+    campusDestino: string;
+    carreraDestino: string;
+    modalidadDestino: string;
+    turnoDestino: string;
+    periodoDestino: string;
+    añoDestino: string;
+    asesorOrigenEmail: string;
+    asesorOrigenNombre: string;
+    asesorDestinoEmail?: string;
+    asesorDestinoNombre?: string;
+    motivo?: string;
+  }) {
+    await this.init();
+    const leadsSheet = this.doc.sheetsByTitle['Leads'];
+    if (!leadsSheet) throw new Error("No se encontró la hoja 'Leads'");
+
+    await leadsSheet.loadHeaderRow();
+    const rows = await leadsSheet.getRows();
+    const row = rows.find(r => r.get('ID Lead') === params.idLead);
+    if (!row) throw new Error("No se encontró el lead seleccionado");
+
+    const statusActual = String(row.get('Status Lead') || '').trim();
+    const statusLower = statusActual.toLowerCase();
+    const esElegible = statusLower === '' || statusLower === 'nuevo lead' || statusLower === 'en seguimiento';
+    if (!esElegible) {
+      throw new Error(`Solo se pueden transferir leads en estatus "Nuevo lead" o "En seguimiento". Estatus actual: ${statusActual}`);
+    }
+
+    const prospecto = String(row.get('Prospecto') || 'Sin Nombre').trim();
+    const campusOrigen = String(row.get('Campus de Interés') || 'Sin campus').trim();
+    const carreraOrigen = String(row.get('Carrera') || 'Sin carrera').trim();
+    const modalidadOrigen = String(row.get('Modalidad') || 'Sin modalidad').trim();
+    const turnoOrigen = String(row.get('Turno') || 'Sin turno').trim();
+    const asesorPrevio = String(row.get('Asesor') || '').trim();
+
+    const now = new Date();
+    const fechaSoloDia = now.toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City' });
+    const fechaCompleta = now.toLocaleString('es-MX', {
+      timeZone: 'America/Mexico_City',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+
+    // 1. Actualizar Lead en hoja Leads
+    row.set('Campus de Interés', params.campusDestino);
+    row.set('Carrera', params.carreraDestino);
+    row.set('Modalidad', params.modalidadDestino);
+    row.set('Turno', params.turnoDestino);
+    if (params.periodoDestino && params.periodoDestino !== 'Periodo ?') {
+      row.set('Periodo de Interés', params.periodoDestino);
+    }
+    if (params.añoDestino && params.añoDestino !== 'Año ?') {
+      row.set('Año', params.añoDestino);
+    }
+    row.set('Asesor', params.asesorDestinoEmail || '');
+    row.set('Fecha de última actualización', fechaSoloDia);
+    await row.save();
+    this.invalidateCache('Leads');
+
+    // 2. Registrar en hoja Transferencias (la crea automáticamente si no existe)
+    const transSheet = await this.ensureTransferenciasSheet();
+    const idTransferencia = `TRF-${Date.now()}`;
+    const asesorOrigenFinal = params.asesorOrigenEmail || asesorPrevio;
+    const asesorOrigenNombreFinal = params.asesorOrigenNombre || asesorOrigenFinal || 'Asesor';
+    const asesorDestinoEmailFinal = params.asesorDestinoEmail || '';
+    const asesorDestinoNombreFinal = params.asesorDestinoNombre || (asesorDestinoEmailFinal ? asesorDestinoEmailFinal : 'Todo el campus');
+
+    await transSheet.addRow({
+      'ID Transferencia': idTransferencia,
+      'Fecha': fechaCompleta,
+      'ID Lead': params.idLead,
+      'Prospecto': prospecto,
+      'Periodo': params.periodoDestino || String(row.get('Periodo de Interés') || ''),
+      'Año': params.añoDestino || String(row.get('Año') || now.getFullYear().toString()),
+      'Campus Origen': campusOrigen,
+      'Campus Destino': params.campusDestino,
+      'Carrera Origen': carreraOrigen,
+      'Carrera Destino': params.carreraDestino,
+      'Modalidad Origen': modalidadOrigen,
+      'Modalidad Destino': params.modalidadDestino,
+      'Turno Origen': turnoOrigen,
+      'Turno Destino': params.turnoDestino,
+      'Asesor Origen': asesorOrigenFinal,
+      'Asesor Origen Nombre': asesorOrigenNombreFinal,
+      'Asesor Destino': asesorDestinoEmailFinal,
+      'Asesor Destino Nombre': asesorDestinoNombreFinal,
+      'Motivo': params.motivo || '',
+      'Leído': 'No'
+    });
+    this.invalidateCache('Transferencias');
+
+    // 3. Registrar nota automática en el historial de Seguimientos (sin alterar Status Lead)
+    try {
+      const segSheet = this.doc.sheetsByTitle['Seguimientos'];
+      if (segSheet) {
+        const resumen = `Transferencia Intercampus: ${campusOrigen} → ${params.campusDestino} | ${carreraOrigen} (${turnoOrigen}) → ${params.carreraDestino} (${params.turnoDestino}) | Asignado a: ${asesorDestinoNombreFinal}${params.motivo ? ` | Nota: ${params.motivo}` : ''}`;
+        await segSheet.addRow({
+          'ID Seguimiento': `S-${Date.now()}`,
+          'ID Lead': params.idLead,
+          'Fecha seguimiento': fechaCompleta,
+          'Medio contacto': 'Transferencia Intercampus',
+          'Comentario': resumen,
+          'Resultado': 'Transferido',
+          'Próxima acción': 'Contactar alumno recibido por transferencia',
+          'Fecha próxima acción': fechaSoloDia,
+          'Asesor': asesorOrigenFinal
+        });
+        this.invalidateCache('Seguimientos');
+      }
+    } catch (err) {
+      console.error("No se pudo registrar seguimiento de transferencia:", err);
+    }
+
+    return { idTransferencia, prospecto };
+  }
+
+  async markTransferenciaLeida(idTransferencia: string) {
+    await this.init();
+    const sheet = this.doc.sheetsByTitle['Transferencias'];
+    if (!sheet) return false;
+
+    await sheet.loadHeaderRow();
+    const rows = await sheet.getRows();
+    const row = rows.find(r => r.get('ID Transferencia') === idTransferencia);
+    if (row) {
+      row.set('Leído', 'Sí');
+      await row.save();
+      this.invalidateCache('Transferencias');
+      return true;
+    }
+    return false;
+  }
+
+  async markTransferenciasLeidasByIds(ids: string[]) {
+    if (!ids.length) return true;
+    await this.init();
+    const sheet = this.doc.sheetsByTitle['Transferencias'];
+    if (!sheet) return false;
+
+    await sheet.loadHeaderRow();
+    const rows = await sheet.getRows();
+    const idSet = new Set(ids);
+    for (const row of rows) {
+      if (idSet.has(row.get('ID Transferencia')) && String(row.get('Leído') || '').toLowerCase() !== 'sí') {
+        row.set('Leído', 'Sí');
+        await row.save();
+      }
+    }
+    this.invalidateCache('Transferencias');
+    return true;
+  }
 }
 
 export const googleSheets = new GoogleSheetsService();

@@ -2,7 +2,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { googleSheets } from "@/lib/google-sheets";
 import Link from "next/link";
-import { UserPlus, Calendar, Phone, Mail, MapPin, Search, Users } from "lucide-react";
+import { UserPlus, Calendar, Phone, Mail, MapPin, Search, Users, ArrowRightLeft } from "lucide-react";
 import { parseSeguimientoDate } from "@/lib/date-utils";
 import { normalizeSearch } from "@/lib/string-utils";
 import { SyncMeridaButton } from "@/components/leads/SyncMeridaButton";
@@ -32,10 +32,19 @@ export default async function LeadsPage({
   const pendingFilter = resolvedParams.pending || null;
 
   // Obtener leads desde Google Sheets
-  const [allLeads, allSeguimientos] = await Promise.all([
+  const [allLeads, allSeguimientos, allTransferencias] = await Promise.all([
     googleSheets.getLeads(),
-    googleSheets.getAllSeguimientos()
+    googleSheets.getAllSeguimientos(),
+    googleSheets.getTransferencias()
   ]);
+
+  // Mapa de la transferencia más reciente por lead
+  const ultimaTransferenciaPorLead = new Map<string, any>();
+  allTransferencias.forEach((t: any) => {
+    if (t.idLead && !ultimaTransferenciaPorLead.has(t.idLead)) {
+      ultimaTransferenciaPorLead.set(t.idLead, t);
+    }
+  });
 
   // Si hay filtro de SLA o Pending, pre-calcular el primer seguimiento de cada lead
   const primerSeguimientoPorLead = new Map<string, Date>();
@@ -194,10 +203,23 @@ export default async function LeadsPage({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredLeads.length > 0 ? (
-                [...filteredLeads].reverse().map((lead: any, idx: number) => (
+                [...filteredLeads].reverse().map((lead: any, idx: number) => {
+                  const transferencia = lead.idLead ? ultimaTransferenciaPorLead.get(lead.idLead) : null;
+                  return (
                   <tr key={idx} className="hover:bg-slate-50/50 transition-colors group">
                     <td className="px-6 py-4">
-                      <div className="font-semibold text-slate-800">{lead.prospecto}</div>
+                      <div className="font-semibold text-slate-800 flex items-center gap-2 flex-wrap">
+                        <span>{lead.prospecto}</span>
+                        {transferencia && (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                            title={`Transferido desde ${transferencia.campusOrigen} por ${transferencia.asesorOrigenNombre}`}
+                          >
+                            <ArrowRightLeft className="w-3 h-3" />
+                            De {transferencia.campusOrigen}
+                          </span>
+                        )}
+                      </div>
                       <div className="flex items-center text-xs text-slate-500 mt-1">
                         <Calendar className="w-3 h-3 mr-1" />
                         {lead.fecha}
@@ -243,7 +265,8 @@ export default async function LeadsPage({
                       )}
                     </td>
                   </tr>
-                ))
+                  );
+                })
               ) : (
                 <tr>
                   <td colSpan={5} className="px-6 py-12 text-center">

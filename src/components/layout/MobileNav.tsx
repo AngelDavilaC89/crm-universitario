@@ -9,7 +9,8 @@ import {
   MessageSquareText, 
   GraduationCap, 
   BookOpenCheck,
-  Frown
+  Frown,
+  ArrowRightLeft
 } from "lucide-react";
 
 export function MobileNav() {
@@ -47,6 +48,12 @@ export function MobileNav() {
       label: "Grupos",
       icon: BookOpenCheck,
       href: "/grupos",
+      show: ["Dirección", "Marketing", "Campus", "Asesor"].includes(role),
+    },
+    {
+      label: "Intercampus",
+      icon: ArrowRightLeft,
+      href: "/intercampus",
       show: ["Dirección", "Marketing", "Campus", "Asesor"].includes(role),
     },
     {

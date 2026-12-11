@@ -11,7 +11,8 @@ import {
   GraduationCap, 
   BookOpenCheck,
   Building2,
-  Frown
+  Frown,
+  ArrowRightLeft
 } from "lucide-react";
 
 export function Sidebar() {
@@ -55,6 +56,12 @@ export function Sidebar() {
       label: "Grupos",
       icon: BookOpenCheck,
       href: "/grupos",
+      show: ["Dirección", "Marketing", "Campus", "Asesor"].includes(role),
+    },
+    {
+      label: "Grupos Intercampus",
+      icon: ArrowRightLeft,
+      href: "/intercampus",
       show: ["Dirección", "Marketing", "Campus", "Asesor"].includes(role),
     },
     {

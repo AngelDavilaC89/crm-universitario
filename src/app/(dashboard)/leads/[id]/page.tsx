@@ -2,7 +2,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { googleSheets } from "@/lib/google-sheets";
 import { notFound } from "next/navigation";
-import { User, Phone, Mail, MapPin, Calendar, Clock, BookOpen, MessageCircle } from "lucide-react";
+import { User, Phone, Mail, MapPin, Calendar, Clock, BookOpen, MessageCircle, ArrowRightLeft } from "lucide-react";
 import { NewSeguimientoForm } from "@/components/seguimientos/NewSeguimientoForm";
 import { SeguimientoCard } from "@/components/seguimientos/SeguimientoCard";
 import { EditPreInscripcionModal } from "@/components/leads/EditPreInscripcionModal";
@@ -18,20 +18,56 @@ export default async function LeadDetailsPage({ params }: { params: Promise<{ id
   const idLead = resolvedParams.id;
 
   // Fetching de datos en paralelo
-  const [lead, seguimientos, carrerasOptions, campusOptions, modalidadesOptions] = await Promise.all([
+  const [lead, seguimientos, carrerasOptions, campusOptions, modalidadesOptions, allTransferencias] = await Promise.all([
     googleSheets.getLeadById(idLead),
     googleSheets.getSeguimientos(idLead),
     googleSheets.getCarreras(),
     googleSheets.getCampus(),
-    googleSheets.getModalidades()
+    googleSheets.getModalidades(),
+    googleSheets.getTransferencias()
   ]);
 
   if (!lead) {
     notFound();
   }
 
+  const ultimaTransferencia = allTransferencias.find((t: any) => t.idLead === idLead) || null;
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 max-w-7xl mx-auto">
+    <div className="space-y-6 max-w-7xl mx-auto">
+      {ultimaTransferencia && (
+        <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+              <ArrowRightLeft className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm font-bold text-indigo-900">
+                  Alumno recibido por Transferencia Intercampus
+                </h3>
+                <span className="text-xs font-medium text-indigo-600 bg-white px-2 py-0.5 rounded-full border border-indigo-200">
+                  {ultimaTransferencia.fecha}
+                </span>
+              </div>
+              <p className="text-xs text-indigo-800 mt-1">
+                Canalizado desde <strong>{ultimaTransferencia.campusOrigen}</strong> por{" "}
+                <strong>{ultimaTransferencia.asesorOrigenNombre}</strong> →{" "}
+                <strong>{ultimaTransferencia.campusDestino}</strong>{" "}
+                ({ultimaTransferencia.carreraDestino} • {ultimaTransferencia.turnoDestino})
+                {ultimaTransferencia.asesorDestinoNombre ? ` • Asignado a: ${ultimaTransferencia.asesorDestinoNombre}` : ""}
+              </p>
+              {ultimaTransferencia.motivo && (
+                <p className="text-xs text-indigo-900 bg-white/80 border border-indigo-100 rounded-lg px-3 py-1.5 mt-2 italic">
+                  Nota del asesor origen: &ldquo;{ultimaTransferencia.motivo}&rdquo;
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
       
       {/* Columna Izquierda: Información del Lead */}
       <div className="lg:col-span-1 space-y-6">
@@ -166,6 +202,7 @@ export default async function LeadDetailsPage({ params }: { params: Promise<{ id
         </div>
 
       </div>
+    </div>
     </div>
   );
 }

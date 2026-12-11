@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { LogoutButton } from "@/components/auth/LogoutButton";
-import { Bell, Search } from "lucide-react";
+import { NotificationsBell } from "@/components/layout/NotificationsBell";
 
 export function Header() {
   const pathname = usePathname();
@@ -14,6 +14,8 @@ export function Header() {
     if (pathname.includes("/seguimientos")) return "Seguimientos";
     if (pathname.includes("/inscritos")) return "Alumnos Inscritos";
     if (pathname.includes("/grupos")) return "Apertura de Grupos";
+    if (pathname.includes("/intercampus")) return "Grupos Intercampus";
+    if (pathname.includes("/bajas")) return "Bajas";
     return "CRM Universitario";
   };
 
@@ -24,10 +26,7 @@ export function Header() {
       </div>
 
       <div className="flex items-center gap-4">
-        <button className="relative p-2 text-slate-400 hover:text-slate-600 transition-colors bg-slate-50 hover:bg-slate-100 rounded-full">
-          <Bell className="w-5 h-5" />
-          <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-orange-500 rounded-full border-2 border-white"></span>
-        </button>
+        <NotificationsBell />
         <div className="w-px h-8 bg-slate-200 mx-2"></div>
         <LogoutButton />
       </div>
