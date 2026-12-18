@@ -220,9 +220,21 @@ export default async function LeadsPage({
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center text-xs text-slate-500 mt-1">
-                        <Calendar className="w-3 h-3 mr-1" />
-                        {lead.fecha}
+                      <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500 mt-1">
+                        <span className="inline-flex items-center">
+                          <Calendar className="w-3 h-3 mr-1" />
+                          {lead.fecha}
+                        </span>
+                        {lead.medio && (
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
+                            lead.medio === 'Facebook' ? 'bg-blue-50 text-blue-700 border-blue-200' :
+                            lead.medio === 'Instagram' ? 'bg-pink-50 text-pink-700 border-pink-200' :
+                            lead.medio.toLowerCase().includes('whatsapp') ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+                            'bg-slate-50 text-slate-600 border-slate-200'
+                          }`}>
+                            {lead.medio}
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="px-6 py-4">
