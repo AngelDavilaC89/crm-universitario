@@ -299,6 +299,8 @@ function parseJsonObjectLenient(rawText: string): any | null {
   }
 }
 
+let cachedWorkingModel: string | null = null;
+
 async function callGeminiJson(
   systemPrompt: string,
   history: BotTurn[],
@@ -307,13 +309,18 @@ async function callGeminiJson(
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return { ok: false, error: 'GEMINI_API_KEY no configurada' };
 
-  const baseCandidates = [
-    process.env.GEMINI_MODEL?.trim(),
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
-    'gemini-flash-latest',
-    'gemini-flash-lite-latest',
-  ].filter(Boolean) as string[];
+  const baseCandidates = Array.from(
+    new Set(
+      [
+        process.env.GEMINI_MODEL?.trim(),
+        cachedWorkingModel,
+        'gemini-flash-lite-latest',
+        'gemini-flash-latest',
+        'gemini-2.5-flash-lite',
+        'gemini-2.5-flash',
+      ].filter(Boolean) as string[]
+    )
+  );
 
   const contents = [
     ...history.slice(-10).map(turn => ({
@@ -328,31 +335,46 @@ async function callGeminiJson(
 
   const errors: string[] = [];
 
+  const invokeModel = async (model: string, disableThinking: boolean) => {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const generationConfig: Record<string, any> = {
+      temperature: 0.35,
+      maxOutputTokens: 1024,
+      responseMimeType: 'application/json',
+    };
+    if (disableThinking) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(9000),
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: systemPrompt }],
+        },
+        contents,
+        generationConfig,
+      }),
+    });
+  };
+
   const tryModels = async (modelList: string[]) => {
     for (const model of modelList) {
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const generationConfig: Record<string, any> = {
-          temperature: 0.35,
-          maxOutputTokens: 2048,
-          responseMimeType: 'application/json',
-        };
-        if (/^gemini-2\.5-flash/i.test(model)) {
-          generationConfig.thinkingConfig = { thinkingBudget: 0 };
+        let res = await invokeModel(model, true);
+        // Si este modelo no soporta thinkingBudget: 0, reintentar sin thinkingConfig
+        if (res.status === 400) {
+          const errText = await res.text().catch(() => '');
+          if (/thinking/i.test(errText)) {
+            res = await invokeModel(model, false);
+          } else {
+            errors.push(`${model}: 400 (${errText.slice(0, 70)})`);
+            continue;
+          }
         }
-
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          cache: 'no-store',
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [{ text: systemPrompt }],
-            },
-            contents,
-            generationConfig,
-          }),
-        });
 
         if (!res.ok) {
           const errJson = await res.json().catch(() => null);
@@ -377,6 +399,7 @@ async function callGeminiJson(
 
         const parsed = parseJsonObjectLenient(rawText);
         if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
+          cachedWorkingModel = model;
           return { ok: true as const, parsed, model };
         }
         errors.push(`${model}: JSON inesperado`);
