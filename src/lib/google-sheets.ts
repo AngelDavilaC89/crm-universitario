@@ -1527,10 +1527,268 @@ export class GoogleSheetsService {
     this.invalidateCache('Bot_Conversaciones');
     return true;
   }
+
+  // ==========================================
+  // SOLICITUDES DE APROBACIÓN DE PROMOS / INFO BOT
+  // ==========================================
+  private readonly BOT_SOLICITUDES_HEADERS = [
+    'ID Solicitud',
+    'Fecha Solicitud',
+    'Campus',
+    'Solicitante Nombre',
+    'Solicitante Correo',
+    'Campo',
+    'Campo Etiqueta',
+    'Modo Aplicacion',
+    'Texto Propuesto',
+    'Motivo',
+    'Estatus',
+    'Revisado Por',
+    'Fecha Revision',
+    'Comentario Revision',
+  ];
+
+  async ensureBotSolicitudesSheet() {
+    await this.init();
+    let sheet = this.doc.sheetsByTitle['Bot_Solicitudes'];
+    if (!sheet) {
+      sheet = await this.doc.addSheet({
+        title: 'Bot_Solicitudes',
+        headerValues: this.BOT_SOLICITUDES_HEADERS,
+      });
+      this.lastInitTime = 0;
+    } else {
+      await sheet.loadHeaderRow();
+    }
+    return sheet;
+  }
+
+  async getBotSolicitudes(): Promise<BotSolicitudRecord[]> {
+    await this.init();
+    const sheet = this.doc.sheetsByTitle['Bot_Solicitudes'];
+    if (!sheet) return [];
+
+    const rows = await this.getCachedRows('Bot_Solicitudes');
+    const safeGet = (row: any, key: string) => {
+      try {
+        return row.get(key);
+      } catch {
+        return undefined;
+      }
+    };
+
+    return rows
+      .filter(r => safeGet(r, 'ID Solicitud'))
+      .map(row => ({
+        idSolicitud: String(safeGet(row, 'ID Solicitud') || '').trim(),
+        fechaSolicitud: String(safeGet(row, 'Fecha Solicitud') || '').trim(),
+        campus: String(safeGet(row, 'Campus') || '').trim(),
+        solicitanteNombre: String(safeGet(row, 'Solicitante Nombre') || '').trim(),
+        solicitanteCorreo: String(safeGet(row, 'Solicitante Correo') || '').trim(),
+        campo: String(safeGet(row, 'Campo') || 'promocionesVigentes').trim() as BotEditableField,
+        campoEtiqueta: String(safeGet(row, 'Campo Etiqueta') || 'Promociones y Becas Vigentes').trim(),
+        modoAplicacion: (String(safeGet(row, 'Modo Aplicacion') || 'agregar').trim() as 'agregar' | 'reemplazar'),
+        textoPropuesto: String(safeGet(row, 'Texto Propuesto') || '').trim(),
+        motivo: String(safeGet(row, 'Motivo') || '').trim(),
+        estatus: (String(safeGet(row, 'Estatus') || 'Pendiente').trim() as BotSolicitudEstatus),
+        revisadoPor: String(safeGet(row, 'Revisado Por') || '').trim(),
+        fechaRevision: String(safeGet(row, 'Fecha Revision') || '').trim(),
+        comentarioRevision: String(safeGet(row, 'Comentario Revision') || '').trim(),
+      }))
+      .reverse();
+  }
+
+  async createBotSolicitud(params: {
+    campus: string;
+    solicitanteNombre: string;
+    solicitanteCorreo: string;
+    campo: BotEditableField;
+    campoEtiqueta: string;
+    modoAplicacion: 'agregar' | 'reemplazar';
+    textoPropuesto: string;
+    motivo: string;
+  }): Promise<BotSolicitudRecord> {
+    const sheet = await this.ensureBotSolicitudesSheet();
+    const idSolicitud = `SOL-${Date.now()}`;
+    const fechaSolicitud = new Date().toLocaleString('es-MX', { timeZone: 'America/Mexico_City' });
+
+    await sheet.addRow({
+      'ID Solicitud': idSolicitud,
+      'Fecha Solicitud': fechaSolicitud,
+      'Campus': params.campus.trim(),
+      'Solicitante Nombre': params.solicitanteNombre.trim(),
+      'Solicitante Correo': params.solicitanteCorreo.trim(),
+      'Campo': params.campo,
+      'Campo Etiqueta': params.campoEtiqueta,
+      'Modo Aplicacion': params.modoAplicacion,
+      'Texto Propuesto': params.textoPropuesto.trim(),
+      'Motivo': params.motivo.trim(),
+      'Estatus': 'Pendiente',
+      'Revisado Por': '',
+      'Fecha Revision': '',
+      'Comentario Revision': '',
+    });
+
+    this.invalidateCache('Bot_Solicitudes');
+    return {
+      idSolicitud,
+      fechaSolicitud,
+      campus: params.campus.trim(),
+      solicitanteNombre: params.solicitanteNombre.trim(),
+      solicitanteCorreo: params.solicitanteCorreo.trim(),
+      campo: params.campo,
+      campoEtiqueta: params.campoEtiqueta,
+      modoAplicacion: params.modoAplicacion,
+      textoPropuesto: params.textoPropuesto.trim(),
+      motivo: params.motivo.trim(),
+      estatus: 'Pendiente',
+      revisadoPor: '',
+      fechaRevision: '',
+      comentarioRevision: '',
+    };
+  }
+
+  async resolveBotSolicitud(params: {
+    idSolicitud: string;
+    decision: 'Aprobada' | 'Rechazada';
+    revisadoPor: string;
+    comentarioRevision?: string;
+  }): Promise<BotSolicitudRecord> {
+    const sheet = await this.ensureBotSolicitudesSheet();
+    const rows = await sheet.getRows();
+    const row = rows.find(r => String(r.get('ID Solicitud') || '').trim() === params.idSolicitud);
+    if (!row) {
+      throw new Error('No se encontró la solicitud seleccionada.');
+    }
+
+    const estatusActual = String(row.get('Estatus') || 'Pendiente').trim();
+    if (estatusActual !== 'Pendiente') {
+      throw new Error(`Esta solicitud ya fue procesada (${estatusActual}).`);
+    }
+
+    const campus = String(row.get('Campus') || '').trim();
+    const campo = String(row.get('Campo') || 'promocionesVigentes').trim() as BotEditableField;
+    const modo = String(row.get('Modo Aplicacion') || 'agregar').trim() as 'agregar' | 'reemplazar';
+    const textoPropuesto = String(row.get('Texto Propuesto') || '').trim();
+    const fechaRevision = new Date().toLocaleString('es-MX', { timeZone: 'America/Mexico_City' });
+
+    // Si es Aprobada, aplicar automáticamente a Bot_Config para ese campus
+    if (params.decision === 'Aprobada' && campus && textoPropuesto) {
+      this.invalidateCache('Bot_Config');
+      const configs = await this.getBotConfigs();
+      const existingCfg = configs.find(c => c.campus.toLowerCase() === campus.toLowerCase());
+      const globalCfg = configs.find(c => c.campus.toUpperCase() === 'GLOBAL');
+
+      const base: BotConfigRecord = existingCfg || {
+        campus,
+        botActivo: globalCfg ? globalCfg.botActivo : true,
+        modoHorario: globalCfg?.modoHorario || 'Siempre',
+        horarioInicio: globalCfg?.horarioInicio || '19:00',
+        horarioFin: globalCfg?.horarioFin || '08:00',
+        nombreAsistente: globalCfg?.nombreAsistente || 'Asistente Virtual UIN',
+        mensajeBienvenida: '',
+        promocionesVigentes: '',
+        ofertaAcademica: '',
+        requisitosCostos: '',
+        ubicacionHorarios: '',
+        instruccionesExtra: '',
+        ultimaActualizacion: '',
+        actualizadoPor: '',
+      };
+
+      const currentFieldVal = String(base[campo] || '').trim();
+      const nextVal =
+        modo === 'agregar' && currentFieldVal
+          ? `${currentFieldVal}\n${textoPropuesto}`
+          : textoPropuesto;
+
+      await this.upsertBotConfig({
+        ...base,
+        [campo]: nextVal,
+        actualizadoPor: `${params.revisadoPor} (Aprobó ${params.idSolicitud})`,
+      });
+    }
+
+    row.set('Estatus', params.decision);
+    row.set('Revisado Por', params.revisadoPor);
+    row.set('Fecha Revision', fechaRevision);
+    row.set('Comentario Revision', (params.comentarioRevision || '').trim());
+    await row.save();
+    this.invalidateCache('Bot_Solicitudes');
+
+    return {
+      idSolicitud: params.idSolicitud,
+      fechaSolicitud: String(row.get('Fecha Solicitud') || '').trim(),
+      campus,
+      solicitanteNombre: String(row.get('Solicitante Nombre') || '').trim(),
+      solicitanteCorreo: String(row.get('Solicitante Correo') || '').trim(),
+      campo,
+      campoEtiqueta: String(row.get('Campo Etiqueta') || '').trim(),
+      modoAplicacion: modo,
+      textoPropuesto,
+      motivo: String(row.get('Motivo') || '').trim(),
+      estatus: params.decision,
+      revisadoPor: params.revisadoPor,
+      fechaRevision,
+      comentarioRevision: (params.comentarioRevision || '').trim(),
+    };
+  }
+
+  async getMarketingAdminEmails(): Promise<string[]> {
+    const emails = new Set<string>();
+
+    // Correos adicionales opcionales por variable de entorno (separados por coma)
+    const envRaw = process.env.BOT_APPROVER_EMAILS || '';
+    envRaw
+      .split(',')
+      .map(s => s.trim().toLowerCase())
+      .filter(Boolean)
+      .forEach(e => emails.add(e));
+
+    try {
+      const asesores = await this.getAsesores();
+      for (const a of asesores) {
+        const rol = String(a.rol || '').trim().toLowerCase();
+        const correo = String(a.correo || '').trim().toLowerCase();
+        if (a.activo && correo && rol === 'marketing') {
+          emails.add(correo);
+        }
+      }
+    } catch (err) {
+      console.error('[GoogleSheets] Error obteniendo correos de Marketing:', err);
+    }
+
+    return Array.from(emails);
+  }
 }
 
 export type BotHorarioMode = 'Siempre' | 'Fuera de horario' | 'Apagado';
 export type BotConversacionEstado = 'Activa' | 'Lead Registrado' | 'Pausada';
+export type BotSolicitudEstatus = 'Pendiente' | 'Aprobada' | 'Rechazada';
+export type BotEditableField =
+  | 'promocionesVigentes'
+  | 'ofertaAcademica'
+  | 'requisitosCostos'
+  | 'ubicacionHorarios'
+  | 'mensajeBienvenida'
+  | 'instruccionesExtra';
+
+export interface BotSolicitudRecord {
+  idSolicitud: string;
+  fechaSolicitud: string;
+  campus: string;
+  solicitanteNombre: string;
+  solicitanteCorreo: string;
+  campo: BotEditableField;
+  campoEtiqueta: string;
+  modoAplicacion: 'agregar' | 'reemplazar';
+  textoPropuesto: string;
+  motivo: string;
+  estatus: BotSolicitudEstatus;
+  revisadoPor: string;
+  fechaRevision: string;
+  comentarioRevision: string;
+}
 
 export interface BotTurn {
   role: 'user' | 'assistant';
