@@ -10,7 +10,8 @@ import {
   GraduationCap, 
   BookOpenCheck,
   Frown,
-  ArrowRightLeft
+  ArrowRightLeft,
+  Bot
 } from "lucide-react";
 
 export function MobileNav() {
@@ -54,6 +55,12 @@ export function MobileNav() {
       label: "Intercampus",
       icon: ArrowRightLeft,
       href: "/intercampus",
+      show: ["Dirección", "Marketing", "Campus", "Asesor"].includes(role),
+    },
+    {
+      label: "Bot IA",
+      icon: Bot,
+      href: "/asistente-ia",
       show: ["Dirección", "Marketing", "Campus", "Asesor"].includes(role),
     },
     {

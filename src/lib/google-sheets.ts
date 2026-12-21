@@ -1275,6 +1275,300 @@ export class GoogleSheetsService {
     this.invalidateCache('Transferencias');
     return true;
   }
+
+  // ==========================================
+  // MÓDULO ASISTENTE IA (BOT WHATSAPP / INBOX)
+  // ==========================================
+  private readonly BOT_CONFIG_HEADERS = [
+    'Campus',
+    'Bot Activo',
+    'Modo Horario',
+    'Horario Inicio',
+    'Horario Fin',
+    'Nombre Asistente',
+    'Mensaje Bienvenida',
+    'Promociones Vigentes',
+    'Oferta Academica',
+    'Requisitos y Costos',
+    'Ubicacion y Horarios',
+    'Instrucciones Extra',
+    'Ultima Actualizacion',
+    'Actualizado Por'
+  ];
+
+  private readonly BOT_CONVERSACIONES_HEADERS = [
+    'ID Conversacion',
+    'Canal',
+    'Campus',
+    'Telefono',
+    'Nombre Detectado',
+    'Carrera Detectada',
+    'Modalidad Detectada',
+    'Turno Detectado',
+    'Correo Detectado',
+    'ID Lead CRM',
+    'Estado',
+    'Historial JSON',
+    'Ultima Interaccion'
+  ];
+
+  async ensureBotConfigSheet() {
+    await this.init();
+    let sheet = this.doc.sheetsByTitle['Bot_Config'];
+    if (!sheet) {
+      sheet = await this.doc.addSheet({
+        title: 'Bot_Config',
+        headerValues: this.BOT_CONFIG_HEADERS,
+      });
+      this.lastInitTime = 0;
+      const nowStr = new Date().toLocaleString('es-MX', { timeZone: 'America/Mexico_City' });
+      await sheet.addRow({
+        'Campus': 'GLOBAL',
+        'Bot Activo': 'Sí',
+        'Modo Horario': 'Siempre',
+        'Horario Inicio': '19:00',
+        'Horario Fin': '08:00',
+        'Nombre Asistente': 'Asistente Virtual UIN',
+        'Mensaje Bienvenida': '¡Hola! 👋 Soy el Asistente Virtual de la Universidad Interamericana del Norte (UIN). Con gusto te ayudo con información de carreras, becas, modalidades e inscripciones. ¿Qué programa te interesa?',
+        'Promociones Vigentes': '• Becas y descuentos vigentes disponibles (pregunta por la promoción del mes).\n• Sin examen de admisión.\n• Sin pago de anualidad ni exámenes ordinarios.\n• Validez oficial ante la SEP.',
+        'Oferta Academica': 'Contamos con Bachillerato, Licenciaturas escolarizadas y ejecutivas (turnos matutino, vespertino, nocturno y sabatino), e Ingenierías con validez oficial SEP.',
+        'Requisitos y Costos': 'Requisitos básicos: Acta de nacimiento, CURP, Certificado de estudios previos e Identificación oficial. Para cotización exacta y aplicar tu beca vigente, un asesor de tu campus te contactará por WhatsApp o llamada.',
+        'Ubicacion y Horarios': 'Horario habitual de atención en campus: Lunes a Viernes de 8:00 a 19:00 hrs y Sábados de 8:00 a 14:00 hrs.',
+        'Instrucciones Extra': 'Sé amable, claro, breve (máximo 3-4 líneas por mensaje para WhatsApp). No inventes precios ni fechas que no estén aquí. Siempre busca recopilar de forma natural: nombre completo, carrera de interés y modalidad/turno preferido para registrar al prospecto.',
+        'Ultima Actualizacion': nowStr,
+        'Actualizado Por': 'Sistema'
+      });
+      this.invalidateCache('Bot_Config');
+    } else {
+      await sheet.loadHeaderRow();
+    }
+    return sheet;
+  }
+
+  async getBotConfigs(): Promise<BotConfigRecord[]> {
+    await this.ensureBotConfigSheet();
+    const rows = await this.getCachedRows('Bot_Config');
+    const safeGet = (row: any, key: string) => {
+      try {
+        return row.get(key);
+      } catch {
+        return undefined;
+      }
+    };
+
+    return rows
+      .filter(r => safeGet(r, 'Campus'))
+      .map(row => {
+        const activoRaw = String(safeGet(row, 'Bot Activo') || 'No').trim().toLowerCase();
+        return {
+          campus: String(safeGet(row, 'Campus') || '').trim(),
+          botActivo: activoRaw === 'sí' || activoRaw === 'si' || activoRaw === 'true' || activoRaw === '1',
+          modoHorario: (String(safeGet(row, 'Modo Horario') || 'Siempre').trim() as BotHorarioMode),
+          horarioInicio: String(safeGet(row, 'Horario Inicio') || '19:00').trim(),
+          horarioFin: String(safeGet(row, 'Horario Fin') || '08:00').trim(),
+          nombreAsistente: String(safeGet(row, 'Nombre Asistente') || 'Asistente Virtual UIN').trim(),
+          mensajeBienvenida: String(safeGet(row, 'Mensaje Bienvenida') || '').trim(),
+          promocionesVigentes: String(safeGet(row, 'Promociones Vigentes') || '').trim(),
+          ofertaAcademica: String(safeGet(row, 'Oferta Academica') || '').trim(),
+          requisitosCostos: String(safeGet(row, 'Requisitos y Costos') || '').trim(),
+          ubicacionHorarios: String(safeGet(row, 'Ubicacion y Horarios') || '').trim(),
+          instruccionesExtra: String(safeGet(row, 'Instrucciones Extra') || '').trim(),
+          ultimaActualizacion: String(safeGet(row, 'Ultima Actualizacion') || '').trim(),
+          actualizadoPor: String(safeGet(row, 'Actualizado Por') || '').trim(),
+        };
+      });
+  }
+
+  async upsertBotConfig(config: Partial<BotConfigRecord> & { campus: string }) {
+    const sheet = await this.ensureBotConfigSheet();
+    const rows = await sheet.getRows();
+    const existing = rows.find(
+      r => String(r.get('Campus') || '').trim().toLowerCase() === config.campus.trim().toLowerCase()
+    );
+    const nowStr = new Date().toLocaleString('es-MX', { timeZone: 'America/Mexico_City' });
+
+    const payload: Record<string, string> = {
+      'Campus': config.campus.trim(),
+      'Bot Activo': config.botActivo ? 'Sí' : 'No',
+      'Modo Horario': config.modoHorario || 'Siempre',
+      'Horario Inicio': config.horarioInicio || '19:00',
+      'Horario Fin': config.horarioFin || '08:00',
+      'Nombre Asistente': config.nombreAsistente ?? 'Asistente Virtual UIN',
+      'Mensaje Bienvenida': config.mensajeBienvenida ?? '',
+      'Promociones Vigentes': config.promocionesVigentes ?? '',
+      'Oferta Academica': config.ofertaAcademica ?? '',
+      'Requisitos y Costos': config.requisitosCostos ?? '',
+      'Ubicacion y Horarios': config.ubicacionHorarios ?? '',
+      'Instrucciones Extra': config.instruccionesExtra ?? '',
+      'Ultima Actualizacion': nowStr,
+      'Actualizado Por': config.actualizadoPor || 'Usuario CRM',
+    };
+
+    if (existing) {
+      Object.entries(payload).forEach(([k, v]) => existing.set(k, v));
+      await existing.save();
+    } else {
+      await sheet.addRow(payload);
+    }
+
+    this.invalidateCache('Bot_Config');
+    return true;
+  }
+
+  async ensureBotConversacionesSheet() {
+    await this.init();
+    let sheet = this.doc.sheetsByTitle['Bot_Conversaciones'];
+    if (!sheet) {
+      sheet = await this.doc.addSheet({
+        title: 'Bot_Conversaciones',
+        headerValues: this.BOT_CONVERSACIONES_HEADERS,
+      });
+      this.lastInitTime = 0;
+    } else {
+      await sheet.loadHeaderRow();
+    }
+    return sheet;
+  }
+
+  async getBotConversaciones(): Promise<BotConversacionRecord[]> {
+    await this.init();
+    const sheet = this.doc.sheetsByTitle['Bot_Conversaciones'];
+    if (!sheet) return [];
+
+    const rows = await this.getCachedRows('Bot_Conversaciones');
+    const safeGet = (row: any, key: string) => {
+      try {
+        return row.get(key);
+      } catch {
+        return undefined;
+      }
+    };
+
+    return rows
+      .filter(r => safeGet(r, 'ID Conversacion'))
+      .map(row => {
+        let historial: BotTurn[] = [];
+        try {
+          const parsed = JSON.parse(String(safeGet(row, 'Historial JSON') || '[]'));
+          if (Array.isArray(parsed)) historial = parsed;
+        } catch {
+          historial = [];
+        }
+        return {
+          idConversacion: String(safeGet(row, 'ID Conversacion') || '').trim(),
+          canal: String(safeGet(row, 'Canal') || 'WhatsApp Bot').trim(),
+          campus: String(safeGet(row, 'Campus') || 'MD-Mérida').trim(),
+          telefono: String(safeGet(row, 'Telefono') || '').trim(),
+          nombreDetectado: String(safeGet(row, 'Nombre Detectado') || '').trim(),
+          carreraDetectada: String(safeGet(row, 'Carrera Detectada') || '').trim(),
+          modalidadDetectada: String(safeGet(row, 'Modalidad Detectada') || '').trim(),
+          turnoDetectado: String(safeGet(row, 'Turno Detectado') || '').trim(),
+          correoDetectado: String(safeGet(row, 'Correo Detectado') || '').trim(),
+          idLeadCrm: String(safeGet(row, 'ID Lead CRM') || '').trim(),
+          estado: (String(safeGet(row, 'Estado') || 'Activa').trim() as BotConversacionEstado),
+          historial,
+          ultimaInteraccion: String(safeGet(row, 'Ultima Interaccion') || '').trim(),
+        };
+      })
+      .reverse();
+  }
+
+  async getBotConversacionById(idConversacion: string): Promise<BotConversacionRecord | null> {
+    this.invalidateCache('Bot_Conversaciones');
+    const all = await this.getBotConversaciones();
+    return all.find(c => c.idConversacion === idConversacion) || null;
+  }
+
+  async upsertBotConversacion(conv: BotConversacionRecord) {
+    const sheet = await this.ensureBotConversacionesSheet();
+    const rows = await sheet.getRows();
+    const existing = rows.find(
+      r => String(r.get('ID Conversacion') || '').trim() === conv.idConversacion
+    );
+
+    // Conservar solo los últimos 14 turnos para no exceder límites de celda en Sheets
+    const trimmedHistory = (conv.historial || []).slice(-14);
+    const payload: Record<string, string> = {
+      'ID Conversacion': conv.idConversacion,
+      'Canal': conv.canal,
+      'Campus': conv.campus,
+      'Telefono': conv.telefono,
+      'Nombre Detectado': conv.nombreDetectado,
+      'Carrera Detectada': conv.carreraDetectada,
+      'Modalidad Detectada': conv.modalidadDetectada,
+      'Turno Detectado': conv.turnoDetectado,
+      'Correo Detectado': conv.correoDetectado,
+      'ID Lead CRM': conv.idLeadCrm,
+      'Estado': conv.estado,
+      'Historial JSON': JSON.stringify(trimmedHistory),
+      'Ultima Interaccion': conv.ultimaInteraccion || new Date().toLocaleString('es-MX', { timeZone: 'America/Mexico_City' }),
+    };
+
+    if (existing) {
+      Object.entries(payload).forEach(([k, v]) => existing.set(k, v));
+      await existing.save();
+    } else {
+      await sheet.addRow(payload);
+    }
+
+    this.invalidateCache('Bot_Conversaciones');
+    return true;
+  }
+
+  async setBotConversacionEstado(idConversacion: string, estado: BotConversacionEstado) {
+    const sheet = await this.ensureBotConversacionesSheet();
+    const rows = await sheet.getRows();
+    const existing = rows.find(
+      r => String(r.get('ID Conversacion') || '').trim() === idConversacion
+    );
+    if (!existing) return false;
+    existing.set('Estado', estado);
+    await existing.save();
+    this.invalidateCache('Bot_Conversaciones');
+    return true;
+  }
+}
+
+export type BotHorarioMode = 'Siempre' | 'Fuera de horario' | 'Apagado';
+export type BotConversacionEstado = 'Activa' | 'Lead Registrado' | 'Pausada';
+
+export interface BotTurn {
+  role: 'user' | 'assistant';
+  text: string;
+  at: string;
+}
+
+export interface BotConfigRecord {
+  campus: string;
+  botActivo: boolean;
+  modoHorario: BotHorarioMode;
+  horarioInicio: string;
+  horarioFin: string;
+  nombreAsistente: string;
+  mensajeBienvenida: string;
+  promocionesVigentes: string;
+  ofertaAcademica: string;
+  requisitosCostos: string;
+  ubicacionHorarios: string;
+  instruccionesExtra: string;
+  ultimaActualizacion: string;
+  actualizadoPor: string;
+}
+
+export interface BotConversacionRecord {
+  idConversacion: string;
+  canal: string;
+  campus: string;
+  telefono: string;
+  nombreDetectado: string;
+  carreraDetectada: string;
+  modalidadDetectada: string;
+  turnoDetectado: string;
+  correoDetectado: string;
+  idLeadCrm: string;
+  estado: BotConversacionEstado;
+  historial: BotTurn[];
+  ultimaInteraccion: string;
 }
 
 export const googleSheets = new GoogleSheetsService();

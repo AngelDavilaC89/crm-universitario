@@ -12,7 +12,8 @@ import {
   BookOpenCheck,
   Building2,
   Frown,
-  ArrowRightLeft
+  ArrowRightLeft,
+  Bot
 } from "lucide-react";
 
 export function Sidebar() {
@@ -62,6 +63,12 @@ export function Sidebar() {
       label: "Grupos Intercampus",
       icon: ArrowRightLeft,
       href: "/intercampus",
+      show: ["Dirección", "Marketing", "Campus", "Asesor"].includes(role),
+    },
+    {
+      label: "Asistente IA",
+      icon: Bot,
+      href: "/asistente-ia",
       show: ["Dirección", "Marketing", "Campus", "Asesor"].includes(role),
     },
     {
