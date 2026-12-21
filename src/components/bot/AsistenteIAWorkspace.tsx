@@ -385,7 +385,11 @@ export function AsistenteIAWorkspace({
       ]);
       setSimExtracted(res.result.extracted);
       setSimReady(res.result.readyToCreateLead);
-      setSimModel(res.result.usedFallback ? 'Modo Respaldo (sin GEMINI_API_KEY)' : (res.result.modelUsed || 'Gemini IA'));
+      setSimModel(
+        res.result.usedFallback
+          ? `Modo Respaldo (${res.result.diagnostic || 'Gemini no disponible'})`
+          : (res.result.modelUsed || 'Gemini IA')
+      );
     } else {
       setSimMessages(prev => [
         ...prev,

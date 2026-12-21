@@ -23,6 +23,7 @@ export interface BotBrainResult {
   leadCreatedId?: string;
   usedFallback: boolean;
   modelUsed?: string;
+  diagnostic?: string;
 }
 
 function normalizeText(value: string): string {
@@ -241,15 +242,78 @@ Devuelve EXCLUSIVAMENTE un objeto JSON válido con esta estructura exacta:
 }`;
 }
 
+let cachedDiscoveredModels: { models: string[]; ts: number } | null = null;
+
+async function discoverFlashModels(apiKey: string): Promise<string[]> {
+  if (cachedDiscoveredModels && Date.now() - cachedDiscoveredModels.ts < 1000 * 60 * 30) {
+    return cachedDiscoveredModels.models;
+  }
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+      { cache: 'no-store' }
+    );
+    if (!res.ok) return [];
+    const json = await res.json();
+    const list: any[] = Array.isArray(json?.models) ? json.models : [];
+    const flashModels = list
+      .filter(
+        m =>
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent') &&
+          typeof m.name === 'string' &&
+          /flash/i.test(m.name) &&
+          !/image|audio|tts|live|embedding|vision-only|thinking/i.test(m.name)
+      )
+      .map(m => String(m.name).replace(/^models\//, ''))
+      .reverse(); // Modelos más recientes suelen quedar al final
+
+    cachedDiscoveredModels = { models: flashModels.slice(0, 6), ts: Date.now() };
+    return cachedDiscoveredModels.models;
+  } catch {
+    return [];
+  }
+}
+
+function parseJsonObjectLenient(rawText: string): any | null {
+  const cleaned = String(rawText || '')
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
 async function callGeminiJson(
   systemPrompt: string,
   history: BotTurn[],
   userMessage: string
-): Promise<{ parsed: any; model: string } | null> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
+): Promise<{ ok: true; parsed: any; model: string } | { ok: false; error: string }> {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) return { ok: false, error: 'GEMINI_API_KEY no configurada' };
 
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  const baseCandidates = [
+    process.env.GEMINI_MODEL?.trim(),
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-flash-latest',
+    'gemini-flash-lite-latest',
+  ].filter(Boolean) as string[];
 
   const contents = [
     ...history.slice(-10).map(turn => ({
@@ -262,51 +326,79 @@ async function callGeminiJson(
     },
   ];
 
-  for (const model of models) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        cache: 'no-store',
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: systemPrompt }],
-          },
-          contents,
-          generationConfig: {
-            temperature: 0.35,
-            maxOutputTokens: 600,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
+  const errors: string[] = [];
 
-      if (!res.ok) {
-        console.warn(`[Bot Brain] Gemini ${model} respondió ${res.status}`);
-        continue;
+  const tryModels = async (modelList: string[]) => {
+    for (const model of modelList) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const generationConfig: Record<string, any> = {
+          temperature: 0.35,
+          maxOutputTokens: 2048,
+          responseMimeType: 'application/json',
+        };
+        if (/^gemini-2\.5-flash/i.test(model)) {
+          generationConfig.thinkingConfig = { thinkingBudget: 0 };
+        }
+
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: systemPrompt }],
+            },
+            contents,
+            generationConfig,
+          }),
+        });
+
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => null);
+          const msg = errJson?.error?.message || `HTTP ${res.status}`;
+          errors.push(`${model}: ${res.status} (${String(msg).slice(0, 70)})`);
+          console.warn(`[Bot Brain] Gemini ${model} respondió ${res.status}:`, msg);
+          continue;
+        }
+
+        const data = await res.json();
+        const parts: any[] = data?.candidates?.[0]?.content?.parts || [];
+        const rawText = parts
+          .filter(p => !p?.thought && typeof p?.text === 'string')
+          .map(p => p.text)
+          .join('')
+          .trim() || parts.map(p => p?.text || '').join('').trim();
+
+        if (!rawText) {
+          errors.push(`${model}: respuesta vacía`);
+          continue;
+        }
+
+        const parsed = parseJsonObjectLenient(rawText);
+        if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
+          return { ok: true as const, parsed, model };
+        }
+        errors.push(`${model}: JSON inesperado`);
+      } catch (err: any) {
+        errors.push(`${model}: ${err?.message || 'excepción'}`);
+        console.warn(`[Bot Brain] Error con modelo ${model}:`, err);
       }
-
-      const data = await res.json();
-      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) continue;
-
-      const cleaned = String(rawText)
-        .trim()
-        .replace(/^```json\s*/i, '')
-        .replace(/^```\s*/i, '')
-        .replace(/\s*```$/i, '');
-
-      const parsed = JSON.parse(cleaned);
-      if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
-        return { parsed, model };
-      }
-    } catch (err) {
-      console.warn(`[Bot Brain] Error con modelo ${model}:`, err);
     }
+    return null;
+  };
+
+  const firstAttempt = await tryModels(baseCandidates);
+  if (firstAttempt) return firstAttempt;
+
+  // Autodescubrimiento dinámico de modelos Flash activos disponibles para esta API key
+  const discovered = (await discoverFlashModels(apiKey)).filter(m => !baseCandidates.includes(m));
+  if (discovered.length > 0) {
+    const secondAttempt = await tryModels(discovered);
+    if (secondAttempt) return secondAttempt;
   }
 
-  return null;
+  return { ok: false, error: errors[0] || 'No hubo respuesta de Gemini' };
 }
 
 function buildFallbackResponse(params: {
@@ -350,7 +442,12 @@ function buildFallbackResponse(params: {
   }
 
   let infoSnippet = '';
-  if (normMsg.includes('beca') || normMsg.includes('promo') || normMsg.includes('descuento') || normMsg.includes('costo') || normMsg.includes('precio')) {
+  if (normMsg.includes('carrera') || normMsg.includes('licenciatura') || normMsg.includes('ingenieria') || normMsg.includes('programa') || normMsg.includes('oferta') || normMsg.includes('estudiar')) {
+    const listaCarreras = carrerasCatalog.length
+      ? `\n\nProgramas disponibles:\n• ${carrerasCatalog.slice(0, 12).join('\n• ')}`
+      : '';
+    infoSnippet = `${config.ofertaAcademica || 'Contamos con Bachillerato, Licenciaturas e Ingenierías.'}${listaCarreras}`;
+  } else if (normMsg.includes('beca') || normMsg.includes('promo') || normMsg.includes('descuento') || normMsg.includes('costo') || normMsg.includes('precio')) {
     infoSnippet = config.promocionesVigentes || config.requisitosCostos;
   } else if (normMsg.includes('horario') || normMsg.includes('ubicacion') || normMsg.includes('donde') || normMsg.includes('direccion')) {
     infoSnippet = config.ubicacionHorarios;
@@ -407,7 +504,7 @@ export async function simulateBotTurn(params: {
 
   const aiRes = await callGeminiJson(systemPrompt, params.history, params.userMessage);
 
-  if (aiRes) {
+  if (aiRes.ok) {
     const ext = aiRes.parsed.extracted || {};
     const merged: BotExtractedLeadData = {
       nombre: String(ext.nombre || params.currentExtracted.nombre || '').trim(),
@@ -444,6 +541,7 @@ export async function simulateBotTurn(params: {
     readyToCreateLead: fb.readyToCreateLead,
     usedFallback: true,
     modelUsed: 'fallback-local',
+    diagnostic: aiRes.error,
     activeStatus,
   };
 }
@@ -534,8 +632,9 @@ export async function processIncomingBotMessage(params: {
   let readyToCreateLead = false;
   let usedFallback = false;
   let modelUsed = 'fallback-local';
+  let diagnostic: string | undefined;
 
-  if (aiRes) {
+  if (aiRes.ok) {
     const ext = aiRes.parsed.extracted || {};
     reply = String(aiRes.parsed.reply || '').trim();
     merged = {
@@ -560,6 +659,7 @@ export async function processIncomingBotMessage(params: {
     merged = fb.extracted;
     readyToCreateLead = fb.readyToCreateLead;
     usedFallback = true;
+    diagnostic = aiRes.error;
   }
 
   // Crear lead automáticamente en el CRM si aún no existe y ya tenemos nombre + carrera (o readyToCreateLead)
