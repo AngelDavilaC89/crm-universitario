@@ -21,6 +21,66 @@ function cleanPhoneLast10(val: string): string {
   return digits.length >= 10 ? digits.slice(-10) : digits;
 }
 
+function cleanPhoneDisplay(val: string): string {
+  const trimmed = String(val || '').trim();
+  if (!trimmed || trimmed.startsWith('<test lead:')) return trimmed;
+  // Meta a veces antepone "p:+" o "+" a los números telefónicos
+  const cleaned = trimmed.replace(/^p:/i, '').replace(/^\+/, '').trim();
+  return cleaned || trimmed;
+}
+
+const SPANISH_LOWERCASE_WORDS = new Set([
+  'a', 'al', 'con', 'de', 'del', 'e', 'el', 'en', 'la', 'las', 'los', 'o', 'para', 'por', 'sin', 'u', 'y'
+]);
+
+function formatMetaLabel(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.startsWith('<test lead:')) return trimmed;
+
+  const spaced = trimmed.replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+  return spaced
+    .split(' ')
+    .map((word, index) => {
+      if (!word) return '';
+      const lower = word.toLowerCase();
+      if (index > 0 && SPANISH_LOWERCASE_WORDS.has(lower)) {
+        return lower;
+      }
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ');
+}
+
+function stripAcademicPrefix(normalized: string): string {
+  return normalized
+    .replace(/^(licenciatura en|lic\.?\s*en|lic\.?|ingenieria en|ing\.?\s*en|ing\.?|maestria en|modalidad)\s+/i, '')
+    .trim();
+}
+
+function matchCatalogValue(raw: string, catalog: string[]): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.startsWith('<test lead:')) return trimmed;
+
+  const normRaw = normalizeText(trimmed.replace(/_/g, ' '));
+  const strippedRaw = stripAcademicPrefix(normRaw);
+
+  if (catalog.length > 0) {
+    // 1. Coincidencia exacta normalizada
+    const exactMatch = catalog.find(item => normalizeText(item.replace(/_/g, ' ')) === normRaw);
+    if (exactMatch) return exactMatch;
+
+    // 2. Coincidencia sin prefijos (ej. "administración_e_innovación_empresarial" → "Lic. en Administración e Innovación Empresarial")
+    if (strippedRaw) {
+      const strippedMatch = catalog.find(
+        item => stripAcademicPrefix(normalizeText(item.replace(/_/g, ' '))) === strippedRaw
+      );
+      if (strippedMatch) return strippedMatch;
+    }
+  }
+
+  return formatMetaLabel(trimmed);
+}
+
 function inferCampusFromText(text: string): string | null {
   const norm = normalizeText(text);
   if (!norm) return null;
@@ -75,9 +135,13 @@ export async function POST(req: Request) {
 
     let processed = 0;
 
-    // Invalidar caché una vez para checar duplicados contra datos frescos
+    // Invalidar caché una vez para checar duplicados contra datos frescos y cargar catálogos oficiales
     googleSheets.invalidateCache('Leads');
-    const existingLeads = await googleSheets.getLeads();
+    const [existingLeads, carrerasCatalog, modalidadesCatalog] = await Promise.all([
+      googleSheets.getLeads(),
+      googleSheets.getCarreras().catch(() => [] as string[]),
+      googleSheets.getModalidades().catch(() => [] as string[]),
+    ]);
     const existingKeys = new Set(
       existingLeads.map((l: any) => `${normalizeText(l.prospecto)}|${cleanPhoneLast10(l.celular)}`)
     );
@@ -179,6 +243,8 @@ export async function POST(req: Request) {
             key.includes('carrera') ||
             key.includes('maestria') ||
             key.includes('posgrado') ||
+            key.includes('bachillerato') ||
+            key.includes('prepa') ||
             key.includes('programa')
           ) {
             carrera = value;
@@ -190,6 +256,12 @@ export async function POST(req: Request) {
         }
 
         const prospecto = (fullName || `${firstName} ${lastName}`.trim() || 'Lead Meta').trim();
+        const celularLimpio = cleanPhoneDisplay(celular);
+        const carreraLimpia = matchCatalogValue(carrera, carrerasCatalog);
+        const modalidadLimpia = modalidad
+          ? matchCatalogValue(modalidad, modalidadesCatalog)
+          : 'Presencial';
+        const turnoLimpio = formatMetaLabel(turno);
         const campaignName = String(leadJson.campaign_name || '');
         const adName = String(leadJson.ad_name || '');
         const platform = String(leadJson.platform || '').toLowerCase();
@@ -207,10 +279,10 @@ export async function POST(req: Request) {
         const medio = platform === 'ig' ? 'Instagram' : 'Facebook';
 
         // Evitar duplicados por nombre + últimos 10 dígitos de celular
-        const phone10 = cleanPhoneLast10(celular);
+        const phone10 = cleanPhoneLast10(celularLimpio);
         const dedupKey = `${normalizeText(prospecto)}|${phone10}`;
         if (phone10 && existingKeys.has(dedupKey)) {
-          console.log(`[Meta Lead Ads] Duplicado omitido: ${prospecto} (${celular})`);
+          console.log(`[Meta Lead Ads] Duplicado omitido: ${prospecto} (${celularLimpio})`);
           continue;
         }
 
@@ -227,12 +299,12 @@ export async function POST(req: Request) {
 
         await googleSheets.addLead({
           prospecto,
-          celular: celular || 'Sin teléfono',
+          celular: celularLimpio || 'Sin teléfono',
           correo,
           campusInteres,
-          carrera,
-          modalidad: modalidad || 'Presencial',
-          turno,
+          carrera: carreraLimpia,
+          modalidad: modalidadLimpia,
+          turno: turnoLimpio,
           periodoInteres: '',
           año: new Date().getFullYear().toString(),
           medio,
