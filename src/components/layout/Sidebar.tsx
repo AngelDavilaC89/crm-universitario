@@ -13,10 +13,16 @@ import {
   Building2,
   Frown,
   ArrowRightLeft,
-  Bot
+  Bot,
+  ChevronLeft
 } from "lucide-react";
 
-export function Sidebar() {
+interface SidebarProps {
+  isOpen?: boolean;
+  onToggle?: () => void;
+}
+
+export function Sidebar({ isOpen = true, onToggle }: SidebarProps) {
   const pathname = usePathname();
   const { data: session } = useSession();
   const role = session?.user?.role || "";
@@ -66,32 +72,49 @@ export function Sidebar() {
       show: ["Dirección", "Marketing", "Campus", "Asesor"].includes(role),
     },
     {
-      label: "Asistente IA",
-      icon: Bot,
-      href: "/asistente-ia",
-      show: ["Dirección", "Marketing", "Campus", "Asesor"].includes(role),
-    },
-    {
       label: "Bajas",
       icon: Frown,
       href: "/bajas",
       show: true,
     },
+    {
+      label: "Asistente IA",
+      icon: Bot,
+      href: "/asistente-ia",
+      show: ["Dirección", "Marketing", "Campus", "Asesor"].includes(role),
+    },
   ];
 
   return (
-    <div className="hidden md:flex flex-col h-full bg-slate-900 text-slate-300 w-64 border-r border-slate-800 shrink-0">
-      <div className="p-6 flex items-center gap-3">
-        <div className="bg-orange-500 p-2 rounded-lg">
-          <Building2 className="w-6 h-6 text-white" />
+    <aside
+      className={`hidden md:flex flex-col h-full bg-slate-900 text-slate-300 shrink-0 transition-all duration-200 ease-in-out overflow-hidden ${
+        isOpen ? "w-64 border-r border-slate-800" : "w-0 border-r-0"
+      }`}
+    >
+      <div className="p-6 flex items-center justify-between gap-2 min-w-[16rem]">
+        <div className="flex items-center gap-3">
+          <div className="bg-orange-500 p-2 rounded-lg shrink-0">
+            <Building2 className="w-6 h-6 text-white" />
+          </div>
+          <div>
+            <h1 className="text-white font-bold text-lg tracking-wide">CRM UIN</h1>
+            <p className="text-xs text-slate-400">Portal Operativo</p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-white font-bold text-lg tracking-wide">CRM UIN</h1>
-          <p className="text-xs text-slate-400">Portal Operativo</p>
-        </div>
+        {onToggle && (
+          <button
+            type="button"
+            onClick={onToggle}
+            title="Ocultar menú lateral"
+            aria-label="Ocultar menú lateral"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+        )}
       </div>
 
-      <div className="flex-1 px-4 py-4 space-y-1 overflow-y-auto">
+      <div className="flex-1 px-4 py-4 space-y-1 overflow-y-auto min-w-[16rem]">
         <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-4 px-2">
           Menú Principal
         </div>
@@ -106,15 +129,15 @@ export function Sidebar() {
                 : "hover:bg-slate-800 hover:text-white"
             }`}
           >
-            <route.icon className={`w-5 h-5 ${pathname === route.href ? "text-white" : "text-slate-400"}`} />
+            <route.icon className={`w-5 h-5 shrink-0 ${pathname === route.href ? "text-white" : "text-slate-400"}`} />
             <span className="font-medium text-sm">{route.label}</span>
           </Link>
         ))}
       </div>
 
-      <div className="p-4 border-t border-slate-800 bg-slate-900/50">
+      <div className="p-4 border-t border-slate-800 bg-slate-900/50 min-w-[16rem]">
         <div className="flex items-center gap-3 px-2">
-          <div className="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center text-orange-400 font-bold border border-slate-700">
+          <div className="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center text-orange-400 font-bold border border-slate-700 shrink-0">
             {session?.user?.name?.charAt(0) || "U"}
           </div>
           <div className="overflow-hidden">
@@ -123,6 +146,6 @@ export function Sidebar() {
           </div>
         </div>
       </div>
-    </div>
+    </aside>
   );
 }

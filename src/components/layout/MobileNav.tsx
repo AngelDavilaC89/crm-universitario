@@ -58,16 +58,16 @@ export function MobileNav() {
       show: ["Dirección", "Marketing", "Campus", "Asesor"].includes(role),
     },
     {
-      label: "Bot IA",
-      icon: Bot,
-      href: "/asistente-ia",
-      show: ["Dirección", "Marketing", "Campus", "Asesor"].includes(role),
-    },
-    {
       label: "Bajas",
       icon: Frown,
       href: "/bajas",
       show: true,
+    },
+    {
+      label: "Bot IA",
+      icon: Bot,
+      href: "/asistente-ia",
+      show: ["Dirección", "Marketing", "Campus", "Asesor"].includes(role),
     },
   ];
 
