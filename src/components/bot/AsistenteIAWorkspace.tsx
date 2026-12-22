@@ -182,7 +182,7 @@ export function AsistenteIAWorkspace({
   const [simMessages, setSimMessages] = useState<BotTurn[]>([]);
   const [simInput, setSimInput] = useState('');
   const [simExtracted, setSimExtracted] = useState<BotExtractedLeadData>(() =>
-    EMPTY_EXTRACTED(selectedCampus === 'GLOBAL' ? 'MD-Mérida' : selectedCampus)
+    EMPTY_EXTRACTED(selectedCampus === 'GLOBAL' ? 'GLOBAL (General UIN)' : selectedCampus)
   );
   const [simReady, setSimReady] = useState(false);
   const [simModel, setSimModel] = useState<string>('');
@@ -200,7 +200,7 @@ export function AsistenteIAWorkspace({
     setDraft(getConfigFor(campus));
     setSaveMessage(null);
     setSimMessages([]);
-    setSimExtracted(EMPTY_EXTRACTED(campus === 'GLOBAL' ? 'MD-Mérida' : campus));
+    setSimExtracted(EMPTY_EXTRACTED(campus === 'GLOBAL' ? 'GLOBAL (General UIN)' : campus));
     setSimReady(false);
   };
 
@@ -1173,7 +1173,7 @@ export function AsistenteIAWorkspace({
                 <div>
                   <p className="text-sm font-bold">{draft.nombreAsistente || 'Asistente Virtual UIN'}</p>
                   <p className="text-[11px] text-emerald-100">
-                    Simulación en vivo • {selectedCampus === 'GLOBAL' ? 'MD-Mérida' : selectedCampus} (no crea leads reales)
+                    Simulación en vivo • {selectedCampus === 'GLOBAL' ? 'GLOBAL (General UIN)' : selectedCampus} (no crea leads reales)
                   </p>
                 </div>
               </div>
@@ -1181,7 +1181,7 @@ export function AsistenteIAWorkspace({
                 type="button"
                 onClick={() => {
                   setSimMessages([]);
-                  setSimExtracted(EMPTY_EXTRACTED(selectedCampus === 'GLOBAL' ? 'MD-Mérida' : selectedCampus));
+                  setSimExtracted(EMPTY_EXTRACTED(selectedCampus === 'GLOBAL' ? 'GLOBAL (General UIN)' : selectedCampus));
                   setSimReady(false);
                   setSimModel('');
                 }}

@@ -232,8 +232,10 @@ export async function simulateBotChatAction(params: {
   }
 
   try {
+    const simCampus =
+      params.campus === 'GLOBAL' ? 'Universidad Interamericana del Norte (GLOBAL)' : params.campus;
     const result = await simulateBotTurn({
-      campus: params.campus === 'GLOBAL' ? 'MD-Mérida' : params.campus,
+      campus: simCampus,
       userMessage: params.userMessage,
       history: params.history,
       currentExtracted: params.currentExtracted,

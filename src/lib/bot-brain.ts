@@ -222,9 +222,10 @@ ${config.instruccionesExtra || 'Sé cordial, breve y profesional.'}
 === REGLAS ESTRICTAS DE RESPUESTA ===
 1. Responde en español de México, tono cálido, profesional y estilo WhatsApp (breve: máximo 4-5 líneas, sin muros de texto).
 2. NUNCA inventes precios exactos, fechas límite o porcentajes de beca que NO estén escritos arriba. Si preguntan por un dato exacto que no está aquí, diles amablemente que un asesor de campus les compartirá el detalle exacto en breve.
-3. Primero responde la duda que el prospecto acaba de hacer usando la información de arriba; después, si todavía no está registrado en CRM, pide de forma natural SOLO 1 o 2 datos faltantes (nunca bombardees con un formulario largo).
-4. Si el prospecto ya proporcionó su nombre completo y su carrera/programa de interés, marca "readyToCreateLead": true y confírmale brevemente que ya canalizaste sus datos con un asesor de ${campus} (y sigue respondiendo cualquier otra duda que tenga).
-5. Si ya estaba registrado en CRM, solo responde sus nuevas dudas con amabilidad.
+3. Si el prospecto pregunta algo fuera de tema (ajeno a la universidad, carreras, becas o inscripciones), responde breve y cordialmente que solo puedes ayudar con temas de admisiones de la UIN y redirige la plática sin repetir el saludo inicial.
+4. Primero responde la duda que el prospecto acaba de hacer usando la información de arriba; después, si todavía no está registrado en CRM, pide de forma natural SOLO 1 o 2 datos faltantes (nunca bombardees con un formulario largo ni repitas saludos si ya conversaron).
+5. Si el prospecto ya proporcionó su nombre completo y su carrera/programa de interés, marca "readyToCreateLead": true y confírmale brevemente que ya canalizaste sus datos con un asesor de ${campus} (y sigue respondiendo cualquier otra duda que tenga).
+6. Si ya estaba registrado en CRM, solo responde sus nuevas dudas con amabilidad.
 
 === FORMATO DE SALIDA OBLIGATORIO (JSON PURO, SIN MARKDOWN) ===
 Devuelve EXCLUSIVAMENTE un objeto JSON válido con esta estructura exacta:
@@ -314,8 +315,8 @@ async function callGeminiJson(
       [
         process.env.GEMINI_MODEL?.trim(),
         cachedWorkingModel,
-        'gemini-flash-lite-latest',
         'gemini-flash-latest',
+        'gemini-flash-lite-latest',
         'gemini-2.5-flash-lite',
         'gemini-2.5-flash',
       ].filter(Boolean) as string[]
@@ -350,7 +351,7 @@ async function callGeminiJson(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       cache: 'no-store',
-      signal: AbortSignal.timeout(9000),
+      signal: AbortSignal.timeout(12000),
       body: JSON.stringify({
         systemInstruction: {
           parts: [{ text: systemPrompt }],
@@ -364,16 +365,11 @@ async function callGeminiJson(
   const tryModels = async (modelList: string[]) => {
     for (const model of modelList) {
       try {
-        let res = await invokeModel(model, true);
-        // Si este modelo no soporta thinkingBudget: 0, reintentar sin thinkingConfig
-        if (res.status === 400) {
-          const errText = await res.text().catch(() => '');
-          if (/thinking/i.test(errText)) {
-            res = await invokeModel(model, false);
-          } else {
-            errors.push(`${model}: 400 (${errText.slice(0, 70)})`);
-            continue;
-          }
+        // Solo enviar thinkingBudget: 0 en gemini-2.5-*; los alias latest/3.x se invocan sin thinkingConfig para evitar HTTP 400
+        const useThinkingZero = /^gemini-2\.5-flash/i.test(model);
+        let res = await invokeModel(model, useThinkingZero);
+        if (res.status === 400 && useThinkingZero) {
+          res = await invokeModel(model, false);
         }
 
         if (!res.ok) {
