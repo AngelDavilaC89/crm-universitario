@@ -15,6 +15,35 @@ function isDuplicateMessageId(msgId: string): boolean {
   return false;
 }
 
+function isPhoneNumberIdAllowed(incomingPhoneNumberId: string): boolean {
+  const allowed = new Set<string>();
+  const singleId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+  if (singleId) allowed.add(singleId);
+
+  const multiRaw = (process.env.WHATSAPP_ALLOWED_PHONE_IDS || '').trim();
+  if (multiRaw) {
+    multiRaw
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean)
+      .forEach(id => allowed.add(id));
+  }
+
+  try {
+    const rawMap = process.env.WHATSAPP_PHONE_CAMPUS_MAP;
+    if (rawMap) {
+      const parsed = JSON.parse(rawMap) as Record<string, string>;
+      Object.keys(parsed).forEach(k => allowed.add(k.trim()));
+    }
+  } catch {
+    // Ignorar
+  }
+
+  // Candado de seguridad: si no hay ningún Phone Number ID autorizado explícitamente, no responder a ningún número productivo
+  if (allowed.size === 0) return false;
+  return allowed.has(incomingPhoneNumberId.trim());
+}
+
 function resolveCampusForPhoneNumberId(phoneNumberId: string): string {
   try {
     const rawMap = process.env.WHATSAPP_PHONE_CAMPUS_MAP;
@@ -147,11 +176,17 @@ export async function POST(req: Request) {
       for (const change of changes) {
         if (change.field !== 'messages') continue;
         const value = change.value || {};
-        const phoneNumberId = String(value?.metadata?.phone_number_id || process.env.WHATSAPP_PHONE_NUMBER_ID || '');
+        const phoneNumberId = String(value?.metadata?.phone_number_id || '');
         const messages = Array.isArray(value.messages) ? value.messages : [];
         const contacts = Array.isArray(value.contacts) ? value.contacts : [];
 
-        if (!messages.length) continue;
+        if (!messages.length || !phoneNumberId) continue;
+
+        // Candado estricto: ignorar completamente cualquier número de WhatsApp de la UIN que NO esté autorizado explícitamente
+        if (!isPhoneNumberIdAllowed(phoneNumberId)) {
+          console.log(`[WhatsApp Bot] Ignorando mensaje de phone_number_id no autorizado: ${phoneNumberId}`);
+          continue;
+        }
 
         for (const msg of messages) {
           const msgId = String(msg.id || '');
