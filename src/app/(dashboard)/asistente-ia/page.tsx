@@ -20,9 +20,10 @@ export default async function AsistenteIAPage() {
     role.trim().toLowerCase() === 'dirección' ||
     role.trim().toLowerCase() === 'direccion';
 
-  const [allConfigs, allConversaciones, allSolicitudes, campusOptions, carreras] = await Promise.all([
+  const [allConfigs, allConversaciones, allMensajesHistorico, allSolicitudes, campusOptions, carreras] = await Promise.all([
     googleSheets.getBotConfigs().catch(() => []),
     googleSheets.getBotConversaciones().catch(() => []),
+    googleSheets.getBotMensajesHistorico().catch(() => []),
     googleSheets.getBotSolicitudes().catch(() => []),
     googleSheets.getCampus().catch(() => []),
     googleSheets.getCarreras().catch(() => []),
@@ -41,6 +42,10 @@ export default async function AsistenteIAPage() {
     ? allConversaciones
     : allConversaciones.filter(c => c.campus.toLowerCase() === campus.trim().toLowerCase());
 
+  const visibleMensajesHistorico = isMarketingAdmin
+    ? allMensajesHistorico
+    : allMensajesHistorico.filter(m => m.campus.toLowerCase() === campus.trim().toLowerCase());
+
   const visibleSolicitudes = isMarketingAdmin
     ? allSolicitudes
     : allSolicitudes.filter(s => s.campus.toLowerCase() === campus.trim().toLowerCase());
@@ -54,6 +59,7 @@ export default async function AsistenteIAPage() {
       <AsistenteIAWorkspace
         initialConfigs={visibleConfigs}
         initialConversaciones={visibleConversaciones}
+        initialMensajesHistorico={visibleMensajesHistorico}
         initialSolicitudes={visibleSolicitudes}
         campusOptions={isMarketingAdmin ? campusOptions : (campus ? [campus] : [])}
         carrerasCount={carreras.length}

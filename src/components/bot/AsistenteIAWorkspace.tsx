@@ -35,9 +35,11 @@ import type {
   BotConversacionRecord,
   BotEditableField,
   BotHorarioMode,
+  BotMensajeHistoricoRecord,
   BotSolicitudRecord,
   BotTurn,
 } from '@/lib/google-sheets';
+import { BotConversacionesPanel } from '@/components/bot/BotConversacionesPanel';
 import type { BotExtractedLeadData } from '@/lib/bot-brain';
 import {
   resolveBotSolicitudAction,
@@ -50,6 +52,7 @@ import {
 interface Props {
   initialConfigs: BotConfigRecord[];
   initialConversaciones: BotConversacionRecord[];
+  initialMensajesHistorico: BotMensajeHistoricoRecord[];
   initialSolicitudes: BotSolicitudRecord[];
   campusOptions: string[];
   carrerasCount: number;
@@ -110,6 +113,7 @@ function buildDefaultDraft(campus: string, globalCfg?: BotConfigRecord): BotConf
 export function AsistenteIAWorkspace({
   initialConfigs,
   initialConversaciones,
+  initialMensajesHistorico,
   initialSolicitudes,
   campusOptions,
   carrerasCount,
@@ -1325,120 +1329,15 @@ export function AsistenteIAWorkspace({
         </div>
       )}
 
-      {/* ==================== TAB 4: CONVERSACIONES REALES ==================== */}
+      {/* ==================== TAB 4: CONVERSACIONES REALES E HISTÓRICO ==================== */}
       {activeTab === 'conversaciones' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          {conversaciones.length === 0 ? (
-            <div className="p-10 text-center space-y-2">
-              <MessageCircle className="w-10 h-10 text-slate-300 mx-auto" />
-              <p className="text-sm font-semibold text-slate-700">
-                Aún no hay conversaciones registradas por el Bot.
-              </p>
-              <p className="text-xs text-slate-500">
-                Cuando alguien escriba a tu WhatsApp conectado, aquí verás el historial, el lead creado y podrás pausar o reanudar el bot por chat individual.
-              </p>
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-100">
-              {conversaciones.map(conv => {
-                const isExpanded = expandedConvId === conv.idConversacion;
-                const isPaused = conv.estado === 'Pausada';
-                return (
-                  <div key={conv.idConversacion} className="p-4 hover:bg-slate-50/70 transition-colors">
-                    <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-bold text-slate-900 text-sm">
-                            {conv.nombreDetectado || conv.telefono || conv.idConversacion}
-                          </span>
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            {conv.canal}
-                          </span>
-                          <span className="text-xs text-slate-500">📍 {conv.campus}</span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                              isPaused
-                                ? 'bg-amber-100 text-amber-800'
-                                : conv.idLeadCrm
-                                ? 'bg-blue-100 text-blue-700'
-                                : 'bg-emerald-100 text-emerald-700'
-                            }`}
-                          >
-                            {conv.estado}
-                          </span>
-                        </div>
-                        <div className="text-xs text-slate-500 flex flex-wrap gap-x-4 gap-y-1">
-                          <span>📱 {conv.telefono || 'N/A'}</span>
-                          {conv.carreraDetectada && <span>🎓 {conv.carreraDetectada}</span>}
-                          {conv.modalidadDetectada && <span>📌 {conv.modalidadDetectada}</span>}
-                          <span>🕒 {conv.ultimaInteraccion}</span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {conv.idLeadCrm && (
-                          <Link
-                            href={`/leads/${conv.idLeadCrm}`}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200"
-                          >
-                            Ver Lead <ExternalLink className="w-3 h-3" />
-                          </Link>
-                        )}
-                        <button
-                          type="button"
-                          disabled={togglingConvId === conv.idConversacion}
-                          onClick={() => handleToggleConvPause(conv)}
-                          className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                            isPaused
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                              : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                          }`}
-                        >
-                          {isPaused ? (
-                            <>
-                              <PlayCircle className="w-3.5 h-3.5" /> Reanudar Bot
-                            </>
-                          ) : (
-                            <>
-                              <PauseCircle className="w-3.5 h-3.5" /> Pausar Bot
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setExpandedConvId(isExpanded ? null : conv.idConversacion)}
-                          className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white cursor-pointer"
-                        >
-                          {isExpanded ? 'Ocultar chat' : `Ver chat (${conv.historial.length})`}
-                        </button>
-                      </div>
-                    </div>
-
-                    {isExpanded && conv.historial.length > 0 && (
-                      <div className="mt-3 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2 max-h-64 overflow-y-auto">
-                        {conv.historial.map((t, idx) => (
-                          <div
-                            key={idx}
-                            className={`text-xs p-2.5 rounded-lg ${
-                              t.role === 'user'
-                                ? 'bg-white border border-slate-200 text-slate-800'
-                                : 'bg-emerald-50 border border-emerald-200 text-emerald-950'
-                            }`}
-                          >
-                            <span className="font-bold">
-                              {t.role === 'user' ? 'Prospecto' : 'Asistente IA'} ({t.at}):
-                            </span>{' '}
-                            <span className="whitespace-pre-wrap">{t.text}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <BotConversacionesPanel
+          conversaciones={conversaciones}
+          mensajesHistorico={initialMensajesHistorico}
+          isAdmin={isAdmin}
+          togglingConvId={togglingConvId}
+          onTogglePause={handleToggleConvPause}
+        />
       )}
     </div>
   );

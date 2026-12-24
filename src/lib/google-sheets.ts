@@ -1760,6 +1760,154 @@ export class GoogleSheetsService {
 
     return Array.from(emails);
   }
+
+  // ==========================================
+  // HISTÓRICO PERMANENTE DE MENSAJES (SIN RECORTES, PARA ANÁLISIS)
+  // ==========================================
+  private readonly BOT_MENSAJES_HISTORICO_HEADERS = [
+    'ID Mensaje',
+    'Fecha ISO',
+    'Hora',
+    'Fecha Completa',
+    'ID Conversacion',
+    'Canal',
+    'Campus',
+    'Telefono',
+    'Prospecto',
+    'Carrera Detectada',
+    'Modalidad Detectada',
+    'ID Lead CRM',
+    'Emisor',
+    'Mensaje',
+    'Motor IA',
+  ];
+
+  async ensureBotMensajesHistoricoSheet() {
+    await this.init();
+    let sheet = this.doc.sheetsByTitle['Bot_Mensajes_Historico'];
+    if (!sheet) {
+      sheet = await this.doc.addSheet({
+        title: 'Bot_Mensajes_Historico',
+        headerValues: this.BOT_MENSAJES_HISTORICO_HEADERS,
+      });
+      this.lastInitTime = 0;
+    } else {
+      await sheet.loadHeaderRow();
+    }
+    return sheet;
+  }
+
+  async appendBotMensajesHistorico(
+    entries: Array<{
+      idConversacion: string;
+      canal: string;
+      campus: string;
+      telefono: string;
+      prospecto: string;
+      carreraDetectada: string;
+      modalidadDetectada: string;
+      idLeadCrm: string;
+      emisor: 'Prospecto' | 'Asistente IA';
+      mensaje: string;
+      motorIa?: string;
+    }>
+  ) {
+    if (!entries.length) return true;
+    const sheet = await this.ensureBotMensajesHistoricoSheet();
+    const now = new Date();
+    const fechaIso = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Mexico_City',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now); // YYYY-MM-DD
+    const hora = new Intl.DateTimeFormat('es-MX', {
+      timeZone: 'America/Mexico_City',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(now);
+    const fechaCompleta = now.toLocaleString('es-MX', {
+      timeZone: 'America/Mexico_City',
+    });
+    const baseTs = Date.now();
+
+    const rowsToAdd = entries.map((e, idx) => ({
+      'ID Mensaje': `MSG-${baseTs}-${idx + 1}`,
+      'Fecha ISO': fechaIso,
+      'Hora': hora,
+      'Fecha Completa': fechaCompleta,
+      'ID Conversacion': e.idConversacion,
+      'Canal': e.canal,
+      'Campus': e.campus,
+      'Telefono': e.telefono,
+      'Prospecto': e.prospecto,
+      'Carrera Detectada': e.carreraDetectada,
+      'Modalidad Detectada': e.modalidadDetectada,
+      'ID Lead CRM': e.idLeadCrm,
+      'Emisor': e.emisor,
+      'Mensaje': e.mensaje,
+      'Motor IA': e.motorIa || '',
+    }));
+
+    await sheet.addRows(rowsToAdd);
+    this.invalidateCache('Bot_Mensajes_Historico');
+    return true;
+  }
+
+  async getBotMensajesHistorico(): Promise<BotMensajeHistoricoRecord[]> {
+    await this.init();
+    const sheet = this.doc.sheetsByTitle['Bot_Mensajes_Historico'];
+    if (!sheet) return [];
+
+    const rows = await this.getCachedRows('Bot_Mensajes_Historico');
+    const safeGet = (row: any, key: string) => {
+      try {
+        return row.get(key);
+      } catch {
+        return undefined;
+      }
+    };
+
+    return rows
+      .filter(r => safeGet(r, 'ID Mensaje') || safeGet(r, 'Mensaje'))
+      .map(row => ({
+        idMensaje: String(safeGet(row, 'ID Mensaje') || '').trim(),
+        fechaIso: String(safeGet(row, 'Fecha ISO') || '').trim(),
+        hora: String(safeGet(row, 'Hora') || '').trim(),
+        fechaCompleta: String(safeGet(row, 'Fecha Completa') || '').trim(),
+        idConversacion: String(safeGet(row, 'ID Conversacion') || '').trim(),
+        canal: String(safeGet(row, 'Canal') || 'WhatsApp Bot').trim(),
+        campus: String(safeGet(row, 'Campus') || '').trim(),
+        telefono: String(safeGet(row, 'Telefono') || '').trim(),
+        prospecto: String(safeGet(row, 'Prospecto') || '').trim(),
+        carreraDetectada: String(safeGet(row, 'Carrera Detectada') || '').trim(),
+        modalidadDetectada: String(safeGet(row, 'Modalidad Detectada') || '').trim(),
+        idLeadCrm: String(safeGet(row, 'ID Lead CRM') || '').trim(),
+        emisor: (String(safeGet(row, 'Emisor') || 'Prospecto').trim() as 'Prospecto' | 'Asistente IA'),
+        mensaje: String(safeGet(row, 'Mensaje') || ''),
+        motorIa: String(safeGet(row, 'Motor IA') || '').trim(),
+      }));
+  }
+}
+
+export interface BotMensajeHistoricoRecord {
+  idMensaje: string;
+  fechaIso: string;
+  hora: string;
+  fechaCompleta: string;
+  idConversacion: string;
+  canal: string;
+  campus: string;
+  telefono: string;
+  prospecto: string;
+  carreraDetectada: string;
+  modalidadDetectada: string;
+  idLeadCrm: string;
+  emisor: 'Prospecto' | 'Asistente IA';
+  mensaje: string;
+  motorIa: string;
 }
 
 export type BotHorarioMode = 'Siempre' | 'Fuera de horario' | 'Apagado';

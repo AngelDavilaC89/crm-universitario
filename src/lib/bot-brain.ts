@@ -758,9 +758,40 @@ export async function processIncomingBotMessage(params: {
   };
 
   try {
-    await googleSheets.upsertBotConversacion(convRecord);
+    const prospectoLabel = nombreParaCrm || merged.nombre || params.profileName || params.telefono;
+    await Promise.allSettled([
+      googleSheets.upsertBotConversacion(convRecord),
+      googleSheets.appendBotMensajesHistorico([
+        {
+          idConversacion: params.idConversacion,
+          canal: params.canal,
+          campus: params.campus,
+          telefono: params.telefono,
+          prospecto: prospectoLabel,
+          carreraDetectada: merged.carrera,
+          modalidadDetectada: merged.modalidad,
+          idLeadCrm: leadId,
+          emisor: 'Prospecto',
+          mensaje: params.userMessage,
+          motorIa: '',
+        },
+        {
+          idConversacion: params.idConversacion,
+          canal: params.canal,
+          campus: params.campus,
+          telefono: params.telefono,
+          prospecto: prospectoLabel,
+          carreraDetectada: merged.carrera,
+          modalidadDetectada: merged.modalidad,
+          idLeadCrm: leadId,
+          emisor: 'Asistente IA',
+          mensaje: reply,
+          motorIa: modelUsed,
+        },
+      ]),
+    ]);
   } catch (err) {
-    console.error('[Bot Brain] Error guardando conversación:', err);
+    console.error('[Bot Brain] Error guardando conversación e histórico:', err);
   }
 
   return {
